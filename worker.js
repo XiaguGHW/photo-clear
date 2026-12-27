@@ -112,13 +112,13 @@ async function check(f = net) {
   tf.dispose([x, y, q]);
   return Array.from(r);
 }
-async function init(force) {
+async function init(force, avoid = []) {
   const get = async (u, t) => { const r = await fetch(u); if (!r.ok) throw Error(u + ' ' + r.status); return r[t](); };
   const [s, c, k, ref] = await Promise.all([get('model/shapes.json', 'json'), get('model/clean.bin', 'arrayBuffer'), get('model/keep.bin', 'arrayBuffer'), get('model/check.json', 'json')]);
   shapes = s; raw = { clean: half(c), keep: half(k) };
   tf.wasm.setWasmPaths('lib/');
   const log = [];
-  for (const b of force ? [force] : ['webgpu', 'webgl', 'wasm']) {
+  for (const b of (force ? [force] : ['webgpu', 'webgl', 'wasm']).filter((q, i, l) => !avoid.includes(q) || i === l.length - 1)) {
     try {
       if (b === 'webgpu' && !self.navigator.gpu) throw Error('不支持');
       W = null; blended = -1;
@@ -236,7 +236,7 @@ onmessage = ({ data: m }) => {
   if (m.type === 'stop') { stop = true; return; }
   chain = chain.then(async () => {
     try {
-      if (m.type === 'init') postMessage({ type: 'ready', ...await init(m.force), hqSaved: await hqSaved() });
+      if (m.type === 'init') postMessage({ type: 'ready', ...await init(m.force, m.avoid), hqSaved: await hqSaved() });
       else if (m.type === 'loadhq') { await loadHQ(); postMessage({ type: 'hqready', saved: await hqSaved(), check: self.hqCheck }); }
       else await run(m);
     } catch (e) { postMessage({ type: 'error', id: m.id, message: e.message || String(e) }); }

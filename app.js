@@ -159,7 +159,7 @@ function restart(why) {
 setInterval(() => {
   if (!busy || !cur || document.hidden || !lastAct || !ready) return;
   const quiet = performance.now() - lastAct;
-  if (quiet > Math.max(window.watchdogMs || 180e3, gap * 10)) { lastAct = performance.now(); restart(`计算线程 ${Math.round(quiet / 1000)} 秒没有反应，重新启动`); }
+  if (quiet > (window.watchdogMs || Math.max(gap ? 60e3 : 180e3, gap * 10))) { lastAct = performance.now(); restart(`计算线程 ${Math.round(quiet / 1000)} 秒没有反应，重新启动`); }
 }, 5000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hidAt = Date.now(); if (busy) lg(`进入后台或锁屏（第 ${cur.n + 1} 块）`); }
@@ -206,7 +206,9 @@ function spawn() {
   const w = worker = new Worker('worker.js');
   w.onerror = e => { if (w === worker) { const t = '计算线程出错：' + (e.message || '无法加载'); if (cur) restart(t); else { lg(t); error(t + '。请重新打开页面。'); } } };
   w.onmessage = e => { if (w === worker) receive(e.data); };
-  w.postMessage({ type: 'init', force: new URLSearchParams(location.search).get('engine') });
+  const avoid = cur?.restarts > 1 ? ['webgpu'] : [];   // 同一处卡住两次，就不再用 WebGPU
+  if (avoid.length) lg('WebGPU 在同一处反复卡住，改用其他方式计算');
+  w.postMessage({ type: 'init', force: new URLSearchParams(location.search).get('engine'), avoid });
 }
 async function receive(m) {
   const now = performance.now(); if (busy && t0 && (m.type === 'step' || m.type === 'tile')) gap = Math.max(gap, document.hidden ? 0 : now - Math.max(lastAct, t0)); lastAct = now;
