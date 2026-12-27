@@ -1,4 +1,14 @@
 // 推理线程：标准 = Real-ESRGAN general-x4v3，高画质 = RealESRGAN_x4plus，全部在本机运行
+// 隐私限制：本线程只能从本站下载文件，不能外发数据
+{
+  const real = self.fetch.bind(self);
+  self.fetch = (u, o) => {
+    const q = new Request(u, o);
+    return q.method === 'GET' && new URL(q.url).origin === location.origin ? real(q) : Promise.reject(new TypeError('已拦截外发请求'));
+  };
+  for (const n of ['XMLHttpRequest', 'WebSocket', 'WebSocketStream', 'EventSource', 'WebTransport']) try { self[n] = undefined; } catch {}
+}
+self.regeneratorRuntime = undefined;   // 预先声明，推理库就不会动态执行代码（会被隐私限制拦截）
 importScripts('lib/tf.min.js', 'lib/tf-backend-webgpu.min.js', 'lib/tf-backend-wasm.min.js');
 const PAD = 12, HQ_CACHE = 'qingxi-hq-v1', HQ_FILES = ['model/hq-1.bin', 'model/hq-2.bin'], HQ_BYTES = 33395974;
 let HQ = null;
