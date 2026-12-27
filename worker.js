@@ -137,13 +137,14 @@ const mirror = (i, n) => { if (n === 1) return 0; const p = 2 * n - 2; i = ((i %
 // 计算一块，并收集显卡报错。任何一步失败都返回 null
 async function infer(fn, v, T, k) {
   const gpu = tf.getBackend() === 'webgpu' ? tf.backend().device : null, scopes = ['out-of-memory', 'validation', 'internal'];
+  const say = t => postMessage({ type: 'log', text: t });
   let inp, out, f = null;
   try {
     if (gpu) for (const n of scopes) gpu.pushErrorScope(n);
     inp = tf.tensor(v, [1, T, T, 3]); out = fn(inp, k);
     f = await (gpu ? Promise.race([out.data(), gpu.lost.then(() => { throw Error('显卡连接中断'); })]) : out.data());
-  } catch (e) { console.warn('图块计算失败', e); }
-  if (gpu) for (const _ of scopes) { const e = await gpu.popErrorScope().catch(() => 1); if (e) f = null; }
+  } catch (e) { say('计算报错：' + (e?.message || e)); }
+  if (gpu) for (const _ of scopes) { const e = await gpu.popErrorScope().catch(x => ({ message: '无法读取显卡状态 ' + (x?.message || '') })); if (e) { f = null; say('显卡报错：' + String(e.message).slice(0, 200)); } }
   try { tf.dispose([inp, out].filter(Boolean)); } catch {}
   return f;
 }
@@ -175,19 +176,22 @@ async function fallback() {
   for (const b of list.slice(list.indexOf(tf.getBackend()) + 1)) {
     try { W?.forEach(t => t.dispose()); HQ?.forEach(t => t.dispose()); } catch {}
     W = HQ = null; blended = -1;
-    try { if (await tf.setBackend(b)) { await tf.ready(); postMessage({ type: 'engine', backend: b }); return true; } } catch {}
+    try { if (await tf.setBackend(b)) {
+      postMessage({ type: 'log', text: '改用 ' + b + ' 计算' }); await tf.ready(); postMessage({ type: 'engine', backend: b }); return true; } } catch {}
   }
   return false;
 }
-async function run({ id, data, w, h, k, denoise, mode }) {
+async function run({ id, data, w, h, k, denoise, mode, skip = [] }) {
   stop = false;
+  const had = new Set(skip);
   const hq = mode !== 'std', passes = mode === 'max' ? 8 : 1, prep = async () => { if (hq) await loadHQ(); else setDenoise(denoise); };
   await prep();
   postMessage({ type: 'begin', id });
   const TILE = hq ? 128 : 192, S = TILE * k, fn = hq ? netHQ : net;   // 大模型用小块，控制内存
   const core = TILE - 2 * PAD, nx = Math.ceil(w / core), ny = Math.ceil(h / core), total = nx * ny, px = new Uint8ClampedArray(data);
-  let n = 0, fixed = 0, bad = 0;
+  let n = had.size, fixed = 0, bad = 0;
   for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
+    if (had.has(ty * nx + tx)) continue;
     const x0 = tx * core, y0 = ty * core, cw = Math.min(core, w - x0), ch = Math.min(core, h - y0);
     const v = new Float32Array(TILE * TILE * 3);
     for (let y = 0, o = 0; y < TILE; y++) {
@@ -206,6 +210,7 @@ async function run({ id, data, w, h, k, denoise, mode }) {
         const c = await infer(fn, vt, TILE, k), d = c ? deviation(vt, c, TILE, k) : null;
         if (d && d.mean < LIMIT.mean && d.max < LIMIT.max) { r = c; break; }
         wrong = true;
+        if (d) postMessage({ type: 'log', text: `第 ${ty * nx + tx + 1} 块结果不对（偏差 ${d.mean.toFixed(3)} / ${d.max.toFixed(3)}），第 ${tries + 1} 次重算` });
         if (d && (!best || d.mean < best.mean)) best = { mean: d.mean, c };
         if (++tries < 3) { await new Promise(q => setTimeout(q, 200 * tries)); continue; }
         if (await fallback()) { await prep(); tries = 0; continue; }
@@ -223,7 +228,7 @@ async function run({ id, data, w, h, k, denoise, mode }) {
       let p = ((y + PAD * k) * S + PAD * k) * 3;
       for (let x = 0; x < ow; x++) { img[o++] = f[p++] * 255; img[o++] = f[p++] * 255; img[o++] = f[p++] * 255; img[o++] = 255; }
     }
-    postMessage({ type: 'tile', id, x: x0 * k, y: y0 * k, w: ow, h: oh, data: img.buffer, n: ++n, total }, [img.buffer]);
+    postMessage({ type: 'tile', id, x: x0 * k, y: y0 * k, w: ow, h: oh, data: img.buffer, i: ty * nx + tx, fixed, bad, n: ++n, total }, [img.buffer]);
   }
   postMessage({ type: 'done', id, fixed, bad });
 }

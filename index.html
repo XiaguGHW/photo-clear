@@ -39,11 +39,12 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--btn)}
 .info{font-size:14px;padding-block:0 6px}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1 1 140px}
 .pick{position:relative;overflow:hidden}.pick input{position:absolute;inset:0;opacity:0;font-size:16px;cursor:pointer}
-progress{width:100%;height:12px;accent-color:var(--btn)}
+.tip{font-size:14px;padding-top:10px}progress{width:100%;height:12px;accent-color:var(--btn)}
 </style>
 <section class="info"><p id="info">示例：一张缩小并压缩过的猫咪照片，右侧是本 app 的处理结果。</p><p id="msg" role="alert"></p></section>
 <section id="acts" class="row"><label class="btn main pick" id="pickbox">选照片<input id="file" type="file" accept="image/*"></label><button id="go" class="main" hidden>变清晰</button><button id="save" class="main" hidden>保存</button></section>
-<section id="busy" hidden><progress id="prog" max="1" value="0"></progress><p id="eta" style="padding:4px 0 10px">准备中…</p><button id="stop">停止</button></section>
+<section id="resume" hidden><p id="resumetext"></p><div class="row" style="margin-top:10px"><button id="cont" class="main">继续处理</button><button id="drop">放弃</button></div></section>
+<section id="busy" hidden><progress id="prog" max="1" value="0"></progress><p id="eta" style="padding:4px 0 10px">准备中…</p><button id="stop">停止</button><p class="tip">请不要锁屏或切到别的 app。中断了也不要紧，重新打开可以接着算。</p></section>
 
 <style>
 #opts{border:0;margin:0;padding:4px 16px 14px}#opts h2{font-size:16px;margin:14px 0 6px}
@@ -61,5 +62,7 @@ progress{width:100%;height:12px;accent-color:var(--btn)}
 <div class="seg"><label><input type="radio" name="scale" value="1">原尺寸</label><label><input type="radio" name="scale" value="2" checked>放大 2 倍</label><label><input type="radio" name="scale" value="4">放大 4 倍</label></div>
 <div id="noisebox"><h2><label for="noise">降噪强度</label></h2><input id="noise" type="range" min="0" max="100" step="10" value="50"><div class="ends"><span>保留颗粒和纹理</span><span>更干净平滑</span></div></div>
 <label class="chk"><input id="fine" type="checkbox">大图精细处理（更慢，保留更多原图细节）</label></fieldset>
-<section class="note"><p>照片只在这台设备上处理，不会上传。</p><p>细节由模型推测生成，严重模糊的人脸和文字可能被补错，不要当作证据或证件使用。</p><p>模型：Real-ESRGAN general-x4v3 和 x4plus（BSD-3-Clause）。示例照片：Chelsea，Stéfan van der Walt（CC0）。</p></section>
-</main><script src="app.js"></script></body></html>
+<style>#logbox{border-top:1px solid var(--line)}summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}#logtext{font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow-y:auto;margin:0 0 10px;user-select:text;-webkit-user-select:text}</style>
+<section id="logbox"><details id="logs"><summary>运行日志</summary><pre id="logtext"></pre><div class="row"><button id="logcopy">复制日志</button><button id="logclear">清空</button></div><p class="tip">日志只存在本机，不含照片内容和文件名。</p></details></section>
+<section class="note"><p>照片只在这台设备上处理，不会上传。处理时会把照片和进度暂存在本机，保存、停止或放弃后自动删除。</p><p>细节由模型推测生成，严重模糊的人脸和文字可能被补错，不要当作证据或证件使用。</p><p>模型：Real-ESRGAN general-x4v3 和 x4plus（BSD-3-Clause）。示例照片：Chelsea，Stéfan van der Walt（CC0）。</p></section>
+</main><script src="store.js"></script><script src="app.js"></script></body></html>
