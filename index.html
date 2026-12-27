@@ -48,14 +48,14 @@ progress{width:100%;height:12px;accent-color:var(--btn)}
 <style>
 #opts{border:0;margin:0;padding:4px 16px 14px}#opts h2{font-size:16px;margin:14px 0 6px}
 .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:2px solid var(--btn);border-radius:10px;overflow:hidden}
-.two{grid-template-columns:repeat(2,minmax(0,1fr))}#hqbox{font-size:14px;margin-top:8px}#hqget{margin-top:8px;min-height:44px;font-size:16px}
+#hqbox{font-size:14px;margin-top:8px}#hqget{margin-top:8px;min-height:44px;font-size:16px}
 .seg label{position:relative;min-height:48px;display:grid;place-items:center;cursor:pointer;font-weight:600}.seg input{position:absolute;opacity:0}
 .seg label:has(:checked){background:var(--btn);color:var(--on)}.seg label:has(:focus-visible){outline:3px solid #1677d2;outline-offset:-4px}
 .ends{display:flex;justify-content:space-between;font-size:14px}.chk{display:flex;gap:10px;align-items:center;min-height:48px;margin-top:8px}.chk input{width:22px;height:22px;accent-color:var(--btn)}
 .note{border-top:1px solid var(--line);font-size:14px}.note p+p{margin-top:8px}
 </style>
 <fieldset id="opts"><h2>模型</h2>
-<div class="seg two"><label><input type="radio" name="model" value="std" checked>标准（快）</label><label><input type="radio" name="model" value="hq">高画质（慢）</label></div>
+<div class="seg"><label><input type="radio" name="model" value="std" checked>标准</label><label><input type="radio" name="model" value="hq">高画质</label><label><input type="radio" name="model" value="max">极致</label></div>
 <div id="hqbox" hidden><p id="hqtext"></p><button id="hqget">先下载好</button></div>
 <h2>输出尺寸</h2>
 <div class="seg"><label><input type="radio" name="scale" value="1">原尺寸</label><label><input type="radio" name="scale" value="2" checked>放大 2 倍</label><label><input type="radio" name="scale" value="4">放大 4 倍</label></div>

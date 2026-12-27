@@ -3,7 +3,9 @@ const $ = i => document.getElementById(i), MAX_OUT = 16.7e6;   // iOS 画布上�
 const el = {}; for (const i of ['status','stage','before','after','clip','live','bar','split','zoom','info','msg','file','pickbox','go','save','busy','prog','eta','stop','noise','fine','opts','hqbox','hqtext','hqget','noisebox']) el[i] = $(i);
 let src = null, bw = 1, bh = 1, zoom = 0, ox = 0, oy = 0, job = 0, busy = false, ready = false, result = null, urls = {}, t0 = 0, plan = null, lock = null, ctx = null, name = 'photo', dl = null, offline = '';
 const scale = () => +document.querySelector('[name=scale]:checked').value;
-const hq = () => document.querySelector('[name=model]:checked').value === 'hq';
+const mode = () => document.querySelector('[name=model]:checked').value, hq = () => mode() !== 'std', MODE = { std: '标准', hq: '高画质', max: '极致' };
+
+const ENGINE = { webgpu: 'GPU（WebGPU）', webgl: 'GPU（WebGL）', wasm: 'CPU（较慢）' };
 let hqSaved = false, hqLoaded = false, loading = false;
 const mp = (w, h) => `${w}×${h}`;
 
@@ -57,10 +59,11 @@ function refresh() {
   el.go.classList.toggle('main', !result); el.go.textContent = result ? '重新处理' : '变清晰';
  el.noisebox.hidden = hq(); el.hqbox.hidden = !hq(); el.hqget.hidden = hqSaved || hqLoaded || loading; el.hqget.disabled = !ready;
   el.go.disabled = !ready || loading;
-  if (!loading) el.hqtext.textContent = hqSaved ? '模型已存在本机，不用再下载。处理时间明显比标准模式长。' : hqLoaded ? '模型已载入，但没能存到本机，下次打开需要重新下载。' : '首次使用需要下载约 32 MB，建议连 Wi-Fi。处理时间明显比标准模式长。';
+  const slow = mode() === 'max' ? '每块换 8 个方向各算一遍再合成，假纹理更少、更接近原图，时间约为高画质的 8 倍。处理时请保持 app 在前台并接上电源。' : '细节比标准模式更细，时间约为标准的十几倍。';
+  if (!loading) el.hqtext.textContent = hqSaved ? '模型已存在本机，不用再下载。' + slow : hqLoaded ? '模型已载入，但没能存到本机，下次打开需要重新下载。' : '首次使用需要下载约 32 MB，建议连 Wi-Fi。' + slow;
   if (!p) return;
   const from = mp(src.naturalWidth, src.naturalHeight);
-  if (result) el.info.textContent = `原图 ${from}，处理后 ${mp(result.w, result.h)}，${result.hq ? '高画质' : '标准'}模式用时 ${result.sec} 秒。`;
+  if (result) el.info.textContent = `原图 ${from}，处理后 ${mp(result.w, result.h)}，${MODE[result.mode]}模式用时 ${result.sec > 90 ? Math.round(result.sec / 60) + ' 分钟' : result.sec + ' 秒'}。` + (result.fixed ? `发现并重算了 ${result.fixed} 处出错的图块。` : '') + (result.bad ? `其中 ${result.bad} 处可能仍有瑕疵，请放大检查。` : '');
   else el.info.textContent = `原图 ${from}，将输出 ${mp(p.w, p.h)}。` + (p.pw < src.naturalWidth * .99 ? '照片较大，会先缩小再重建；原图本来就清楚的话，效果可能不如原图。' : '');
 }
 function error(t) { el.msg.textContent = t || ''; }
@@ -68,6 +71,7 @@ function error(t) { el.msg.textContent = t || ''; }
 el.file.onchange = async () => {
   const f = el.file.files[0]; el.file.value = ''; if (!f) return;
   error('');
+  src = null; el.go.hidden = el.save.hidden = true;   // 新照片载入前不能处理
   const u = URL.createObjectURL(f);
   try {
     const i = await load(u);
@@ -75,8 +79,8 @@ el.file.onchange = async () => {
     result = null; show('after'); el.after.hidden = true; bw = i.naturalWidth; bh = i.naturalHeight; zoom = 0; el.split.value = 50; layout(); refresh();
   } catch (e) { error(e.message); } finally { URL.revokeObjectURL(u); }
 };
-el.opts.onchange = () => { try { localStorage.setItem('opts', JSON.stringify([scale(), el.noise.value, el.fine.checked, hq()])); } catch {} refresh(); if (result) el.info.textContent = '设置已更改，点“重新处理”生效。'; };
-try { const o = JSON.parse(localStorage.getItem('opts')); if (o) { document.querySelector(`[name=scale][value="${+o[0]}"]`).checked = true; el.noise.value = o[1]; el.fine.checked = o[2]; if (o[3]) document.querySelector('[name=model][value=hq]').checked = true; } } catch {}
+el.opts.onchange = () => { try { localStorage.setItem('opts', JSON.stringify([scale(), el.noise.value, el.fine.checked, mode()])); } catch {} refresh(); if (result) el.info.textContent = '设置已更改，点“重新处理”生效。'; };
+try { const o = JSON.parse(localStorage.getItem('opts')); if (o) { document.querySelector(`[name=scale][value="${+o[0]}"]`).checked = true; el.noise.value = o[1]; el.fine.checked = o[2]; if (o[3]) document.querySelector(`[name=model][value="${o[3] === 'max' ? 'max' : o[3] === 'std' ? 'std' : 'hq'}"]`).checked = true; } } catch {}
 
 /* ---- 处理 ---- */
 const worker = new Worker('worker.js');
@@ -94,14 +98,16 @@ el.go.onclick = async () => {
     const d = g.getImageData(0, 0, p.pw, p.ph).data.buffer; c.width = c.height = 1;
     el.live.width = p.w; el.live.height = p.h; el.live.hidden = false; ctx = el.live.getContext('2d'); if (!ctx) throw Error('内存不足，请选更小的输出尺寸。');
     t0 = performance.now(); layout();
-    worker.postMessage({ type: 'run', id, data: d, w: p.pw, h: p.ph, k: p.k, denoise: el.noise.value / 100, hq: hq() }, [d]);
+    worker.postMessage({ type: 'run', id, data: d, w: p.pw, h: p.ph, k: p.k, denoise: el.noise.value / 100, mode: mode() }, [d]);
   } catch (e) { error(e.message); end(); }
 };
 el.hqget.onclick = () => { loading = true; error(''); el.hqtext.textContent = '正在下载高画质模型…'; refresh(); worker.postMessage({ type: 'loadhq' }); };
 el.stop.onclick = () => { worker.postMessage({ type: 'stop' }); el.eta.textContent = '正在停止…'; };
+function remain(n, total) { const s = Math.ceil((performance.now() - t0) / n * (total - n) / 1000); return s > 0 ? `，约剩 ${s > 90 ? Math.ceil(s / 60) + ' 分钟' : s + ' 秒'}` : ''; }
 worker.onerror = e => { error('计算线程出错：' + (e.message || '无法加载') + '。请重新打开页面。'); if (busy) end(); };
 worker.onmessage = async ({ data: m }) => {
-  if (m.type === 'ready') { ready = true; hqSaved = m.hqSaved; engine = { webgpu: 'GPU（WebGPU）', webgl: 'GPU（WebGL）', wasm: 'CPU（较慢）' }[m.backend]; window.engineInfo = m; status(); refresh(); return; }
+  if (m.type === 'ready') { ready = true; hqSaved = m.hqSaved; engine = ENGINE[m.backend]; window.engineInfo = m; status(); refresh(); return; }
+  if (m.type === 'engine') { engine = ENGINE[m.backend]; return status(); }
   if (m.type === 'load') {
     const t = `${m.local ? '正在读取' : '正在下载'}高画质模型：${Math.floor(m.p * 100)}%`;
     if (busy) { el.eta.textContent = t; el.prog.value = m.p; } else el.hqtext.textContent = t;
@@ -113,11 +119,14 @@ worker.onmessage = async ({ data: m }) => {
   if (m.type === 'error' && loading && !busy) { loading = false; error(m.message + '。'); return refresh(); }
   if (m.type === 'error') { if (!ready) { el.status.className = 'bad'; el.status.textContent = '启动失败：' + m.message; } else { error('处理失败：' + m.message + '。可以换更小的输出尺寸再试。'); end(); } return; }
   if (m.id !== job) return;
+  if (m.type === 'step') {
+    el.prog.value = m.n / m.total;
+    el.eta.textContent = `第 ${Math.ceil(m.n)} / ${m.total} 块` + remain(m.n, m.total);
+  }
   if (m.type === 'tile' && ctx) {
     ctx.putImageData(new ImageData(new Uint8ClampedArray(m.data), m.w, m.h), m.x, m.y);
     el.prog.value = m.n / m.total;
-    const left = Math.ceil((performance.now() - t0) / m.n * (m.total - m.n) / 1000);
-    el.eta.textContent = `第 ${m.n} / ${m.total} 块` + (m.n > 1 && left ? `，约剩 ${left > 90 ? Math.ceil(left / 60) + ' 分钟' : left + ' 秒'}` : '');
+    el.eta.textContent = `第 ${m.n} / ${m.total} 块` + (m.n > 1 ? remain(m.n, m.total) : '');
   }
   if (m.type === 'stopped') { end(); el.info.textContent = '已停止。'; }
   if (m.type === 'done') {
@@ -125,7 +134,7 @@ worker.onmessage = async ({ data: m }) => {
     const sec = Math.max(1, Math.round((performance.now() - t0) / 1000));
     const blob = await new Promise(r => el.live.toBlob(r, 'image/jpeg', .95));
     if (!blob) { error('内存不足，图片没有生成。请选更小的输出尺寸。'); return end(); }
-    result = { blob, w: el.live.width, h: el.live.height, sec, hq: hq() };
+    result = { blob, w: el.live.width, h: el.live.height, sec, mode: mode(), fixed: m.fixed, bad: m.bad };
     show('after', blob); try { await el.after.decode(); } catch {}
     el.after.hidden = false; end();
   }

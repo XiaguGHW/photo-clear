@@ -134,15 +134,60 @@ async function init(force) {
 }
 // 边缘用镜像填充，避免照片四边出现条纹
 const mirror = (i, n) => { if (n === 1) return 0; const p = 2 * n - 2; i = ((i % p) + p) % p; return i < n ? i : p - i; };
-async function run({ id, data, w, h, k, denoise, hq }) {
+// 计算一块，并收集显卡报错。任何一步失败都返回 null
+async function infer(fn, v, T, k) {
+  const gpu = tf.getBackend() === 'webgpu' ? tf.backend().device : null, scopes = ['out-of-memory', 'validation', 'internal'];
+  let inp, out, f = null;
+  try {
+    if (gpu) for (const n of scopes) gpu.pushErrorScope(n);
+    inp = tf.tensor(v, [1, T, T, 3]); out = fn(inp, k);
+    f = await (gpu ? Promise.race([out.data(), gpu.lost.then(() => { throw Error('显卡连接中断'); })]) : out.data());
+  } catch (e) { console.warn('图块计算失败', e); }
+  if (gpu) for (const _ of scopes) { const e = await gpu.popErrorScope().catch(() => 1); if (e) f = null; }
+  try { tf.dispose([inp, out].filter(Boolean)); } catch {}
+  return f;
+}
+// 核对：结果缩小后应和原图块基本一致。iPhone 的显卡偶尔会混入别的图块的内容，这里能认出来
+function deviation(v, f, T, k) {
+  const B = 8, n = T / B, a = new Float32Array(n * n * 3), b = new Float32Array(n * n * 3), S = T * k, K = B * k;
+  for (let y = 0, p = 0; y < T; y++) for (let x = 0; x < T; x++) { const q = ((y / B | 0) * n + (x / B | 0)) * 3; a[q] += v[p++]; a[q + 1] += v[p++]; a[q + 2] += v[p++]; }
+  for (let y = 0, p = 0; y < S; y++) for (let x = 0; x < S; x++) { const q = ((y / K | 0) * n + (x / K | 0)) * 3; b[q] += f[p++]; b[q + 1] += f[p++]; b[q + 2] += f[p++]; }
+  let sum = 0, max = 0;
+  for (let q = 0; q < a.length; q++) { const d = Math.abs(a[q] / (B * B) - b[q] / (K * K)); if (!(d <= 1)) return { mean: 1, max: 1 }; sum += d; if (d > max) max = d; }
+  return { mean: sum / a.length, max };
+}
+const LIMIT = { mean: .055, max: .2 };
+// 第 t 种摆放：t % 4 次旋转，t > 3 再左右翻转；back 为还原
+function turn(v, S, t, back) {
+  if (!t) return v;
+  const o = new Float32Array(v.length), r = t % 4, m = t > 3;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let u = m ? S - 1 - x : x, w = y;
+    for (let i = 0; i < r; i++) [u, w] = [S - 1 - w, u];
+    const p = (y * S + x) * 3, q = (w * S + u) * 3, d = back ? q : p, s = back ? p : q;
+    o[d] = v[s]; o[d + 1] = v[s + 1]; o[d + 2] = v[s + 2];
+  }
+  return o;
+}
+// 这种计算方式反复出错时，换下一种（WebGPU → WebGL → CPU），从当前图块继续
+async function fallback() {
+  const list = ['webgpu', 'webgl', 'wasm'];
+  for (const b of list.slice(list.indexOf(tf.getBackend()) + 1)) {
+    try { W?.forEach(t => t.dispose()); HQ?.forEach(t => t.dispose()); } catch {}
+    W = HQ = null; blended = -1;
+    try { if (await tf.setBackend(b)) { await tf.ready(); postMessage({ type: 'engine', backend: b }); return true; } } catch {}
+  }
+  return false;
+}
+async function run({ id, data, w, h, k, denoise, mode }) {
   stop = false;
-  if (hq) await loadHQ(); else setDenoise(denoise);
+  const hq = mode !== 'std', passes = mode === 'max' ? 8 : 1, prep = async () => { if (hq) await loadHQ(); else setDenoise(denoise); };
+  await prep();
   postMessage({ type: 'begin', id });
-  const TILE = hq ? 128 : 192, fn = hq ? netHQ : net;   // 大模型用小块，控制内存
-  const core = TILE - 2 * PAD, nx = Math.ceil(w / core), ny = Math.ceil(h / core), px = new Uint8ClampedArray(data);
-  let n = 0;
+  const TILE = hq ? 128 : 192, S = TILE * k, fn = hq ? netHQ : net;   // 大模型用小块，控制内存
+  const core = TILE - 2 * PAD, nx = Math.ceil(w / core), ny = Math.ceil(h / core), total = nx * ny, px = new Uint8ClampedArray(data);
+  let n = 0, fixed = 0, bad = 0;
   for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
-    if (stop) return postMessage({ type: 'stopped', id });
     const x0 = tx * core, y0 = ty * core, cw = Math.min(core, w - x0), ch = Math.min(core, h - y0);
     const v = new Float32Array(TILE * TILE * 3);
     for (let y = 0, o = 0; y < TILE; y++) {
@@ -152,17 +197,35 @@ async function run({ id, data, w, h, k, denoise, hq }) {
         v[o++] = px[p] / 255; v[o++] = px[p + 1] / 255; v[o++] = px[p + 2] / 255;
       }
     }
-    const inp = tf.tensor(v, [1, TILE, TILE, 3]), out = fn(inp, k), f = await out.data();
-    tf.dispose([inp, out]);
+    let f = null;
+    for (let t = 0; t < passes; t++) {
+      const vt = turn(v, TILE, t);
+      let r = null, best = null, tries = 0, wrong = false;
+      while (!r) {
+        if (stop) return postMessage({ type: 'stopped', id });
+        const c = await infer(fn, vt, TILE, k), d = c ? deviation(vt, c, TILE, k) : null;
+        if (d && d.mean < LIMIT.mean && d.max < LIMIT.max) { r = c; break; }
+        wrong = true;
+        if (d && (!best || d.mean < best.mean)) best = { mean: d.mean, c };
+        if (++tries < 3) { await new Promise(q => setTimeout(q, 200 * tries)); continue; }
+        if (await fallback()) { await prep(); tries = 0; continue; }
+        if (!best || best.mean > .1) throw Error('有一块反复计算出错');
+        r = best.c; bad++;
+      }
+      if (wrong) fixed++;
+      if (passes === 1) f = r;
+      else { const b = turn(r, S, t, true); if (!f) f = new Float32Array(b.length); for (let i = 0; i < b.length; i++) f[i] += b[i] / passes; }
+      if (passes > 1) postMessage({ type: 'step', id, n: n + (t + 1) / passes, total });
+      await new Promise(q => setTimeout(q));
+    }
     const ow = cw * k, oh = ch * k, img = new Uint8ClampedArray(ow * oh * 4);
     for (let y = 0, o = 0; y < oh; y++) {
-      let p = ((y + PAD * k) * TILE * k + PAD * k) * 3;
+      let p = ((y + PAD * k) * S + PAD * k) * 3;
       for (let x = 0; x < ow; x++) { img[o++] = f[p++] * 255; img[o++] = f[p++] * 255; img[o++] = f[p++] * 255; img[o++] = 255; }
     }
-    postMessage({ type: 'tile', id, x: x0 * k, y: y0 * k, w: ow, h: oh, data: img.buffer, n: ++n, total: nx * ny }, [img.buffer]);
-    await new Promise(r => setTimeout(r));
+    postMessage({ type: 'tile', id, x: x0 * k, y: y0 * k, w: ow, h: oh, data: img.buffer, n: ++n, total }, [img.buffer]);
   }
-  postMessage({ type: 'done', id });
+  postMessage({ type: 'done', id, fixed, bad });
 }
 onmessage = ({ data: m }) => {
   if (m.type === 'stop') { stop = true; return; }
