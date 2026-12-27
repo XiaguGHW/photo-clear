@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>照片变清晰</title>
+<meta name="claude:search" content="在手机或电脑本机把照片变清晰的工具：选一张照片，选择放大倍数和降噪强度，用 Real-ESRGAN 模型分块处理，再左右拖动对比前后并保存。照片不上传。黄色页面，中间是深色看片台。也叫图片放大、超分辨率、image upscaler。">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffcf1a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="变清晰">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffcf1a,#2a2410);--ink:light-dark(#1b1a17,#fff3c4);--btn:light-dark(#1b1a17,#ffcf1a);--on:light-dark(#fff,#1b1a17);--line:light-dark(#1b1a1755,#fff3c455);--bad:light-dark(#9c1408,#ffb0a3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:760px;margin:auto}section,header{padding:14px 16px}p{margin:0}
+button,.btn{font:inherit;font-weight:600;min-height:48px;padding:10px 18px;border-radius:10px;border:2px solid var(--btn);background:none;color:var(--ink);cursor:pointer;text-align:center}
+.main{background:var(--btn);color:var(--on)}button:disabled{opacity:.45}
+:focus-visible,.btn:focus-within{outline:3px solid #1677d2;outline-offset:2px}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--btn)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<style>h1{font-size:32px;line-height:1.1;margin:0 0 6px}#status{font-size:14px}#status.bad,#msg{color:var(--bad);font-weight:600}</style>
+<header><h1>照片变清晰</h1><p id="status" role="status">正在准备模型…</p></header>
+
+<style>
+#stage{position:relative;height:min(56vh,520px);background:#191919;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize}
+#stage.zoom{cursor:grab}
+.pic{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;-webkit-user-select:none}
+#clip{position:absolute;inset:0;overflow:hidden}
+#bar{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:#fff;pointer-events:none}
+.tag{position:absolute;bottom:10px;background:#191919cc;color:#fff;font-size:13px;padding:2px 9px;border-radius:6px;pointer-events:none}
+.view{display:flex;gap:12px;align-items:center;padding-block:6px}.view input{flex:1}.view button{min-height:44px;padding:6px 14px}
+</style>
+<div id="stage" aria-label="处理前后对比">
+<img id="before" class="pic" alt="处理前"><div id="clip"><img id="after" class="pic" alt="处理后"><canvas id="live" class="pic" hidden></canvas></div>
+<div id="bar"></div><span class="tag" style="left:10px">原图</span><span class="tag" style="right:10px">处理后</span></div>
+<section class="view"><input id="split" type="range" min="0" max="100" value="50" aria-label="对比分界线"><button id="zoom">看细节</button></section>
+
+<style>
+.info{font-size:14px;padding-block:0 6px}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+.pick{position:relative;overflow:hidden}.pick input{position:absolute;inset:0;opacity:0;font-size:16px;cursor:pointer}
+progress{width:100%;height:12px;accent-color:var(--btn)}
+</style>
+<section class="info"><p id="info">示例：一张缩小并压缩过的猫咪照片，右侧是本 app 的处理结果。</p><p id="msg" role="alert"></p></section>
+<section id="acts" class="row"><label class="btn main pick" id="pickbox">选照片<input id="file" type="file" accept="image/*"></label><button id="go" class="main" hidden>变清晰</button><button id="save" class="main" hidden>保存</button></section>
+<section id="busy" hidden><progress id="prog" max="1" value="0"></progress><p id="eta" style="padding:4px 0 10px">准备中…</p><button id="stop">停止</button></section>
+
+<style>
+#opts{border:0;margin:0;padding:4px 16px 14px}#opts h2{font-size:16px;margin:14px 0 6px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:2px solid var(--btn);border-radius:10px;overflow:hidden}
+.two{grid-template-columns:repeat(2,minmax(0,1fr))}#hqbox{font-size:14px;margin-top:8px}#hqget{margin-top:8px;min-height:44px;font-size:16px}
+.seg label{position:relative;min-height:48px;display:grid;place-items:center;cursor:pointer;font-weight:600}.seg input{position:absolute;opacity:0}
+.seg label:has(:checked){background:var(--btn);color:var(--on)}.seg label:has(:focus-visible){outline:3px solid #1677d2;outline-offset:-4px}
+.ends{display:flex;justify-content:space-between;font-size:14px}.chk{display:flex;gap:10px;align-items:center;min-height:48px;margin-top:8px}.chk input{width:22px;height:22px;accent-color:var(--btn)}
+.note{border-top:1px solid var(--line);font-size:14px}.note p+p{margin-top:8px}
+</style>
+<fieldset id="opts"><h2>模型</h2>
+<div class="seg two"><label><input type="radio" name="model" value="std" checked>标准（快）</label><label><input type="radio" name="model" value="hq">高画质（慢）</label></div>
+<div id="hqbox" hidden><p id="hqtext"></p><button id="hqget">先下载好</button></div>
+<h2>输出尺寸</h2>
+<div class="seg"><label><input type="radio" name="scale" value="1">原尺寸</label><label><input type="radio" name="scale" value="2" checked>放大 2 倍</label><label><input type="radio" name="scale" value="4">放大 4 倍</label></div>
+<div id="noisebox"><h2><label for="noise">降噪强度</label></h2><input id="noise" type="range" min="0" max="100" step="10" value="50"><div class="ends"><span>保留颗粒和纹理</span><span>更干净平滑</span></div></div>
+<label class="chk"><input id="fine" type="checkbox">大图精细处理（更慢，保留更多原图细节）</label></fieldset>
+<section class="note"><p>照片只在这台设备上处理，不会上传。</p><p>细节由模型推测生成，严重模糊的人脸和文字可能被补错，不要当作证据或证件使用。</p><p>模型：Real-ESRGAN general-x4v3 和 x4plus（BSD-3-Clause）。示例照片：Chelsea，Stéfan van der Walt（CC0）。</p></section>
+</main><script src="app.js"></script></body></html>
